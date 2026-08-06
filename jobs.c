@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/time.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <sys/socket.h>
 
@@ -316,6 +317,7 @@ void s_mark_job_running(int jobid) {
     if (!p)
         error("Cannot mark the jobid %i RUNNING.", jobid);
     p->state = RUNNING;
+    state_mark_dirty();
 }
 
 /* -1 means nothing awaken, otherwise returns the jobid awaken */
@@ -324,6 +326,7 @@ int wake_hold_client() {
     p = findjob_holding_client();
     if (p) {
         p->state = (p->num_gpus) ? ALLOCATING : QUEUED;
+        state_mark_dirty();
         return p->jobid;
     }
     return -1;
@@ -813,6 +816,7 @@ int s_newjob(int s, struct Msg *m) {
                       "Environment:\n%s", ptr);
         free(ptr);
     }
+    state_mark_dirty();
     return p->jobid;
 }
 
@@ -828,6 +832,7 @@ void s_removejob(int jobid) {
         newfirst = firstjob->next;
         destroy_job(firstjob);
         firstjob = newfirst;
+        state_mark_dirty();
         return;
     }
 
@@ -845,6 +850,7 @@ void s_removejob(int jobid) {
 
     destroy_job(p->next);
     p->next = newnext;
+    state_mark_dirty();
 }
 
 /* -1 if no one should be run. */
@@ -1073,6 +1079,9 @@ void job_finished(const struct Result *result, int jobid) {
     else
         pinfo_addinfo(&p->info, 100, "Exit status: died with exit code %i\n", p->result.errorlevel);
 
+    history_append(p);
+    state_mark_dirty();
+
     /* Find the pointing node, to
      * update it removing the finished job. */
     {
@@ -1120,6 +1129,7 @@ void s_clear_finished() {
         destroy_job(p);
         p = tmp;
     }
+    state_mark_dirty();
 }
 
 void s_process_runjob_ok(int jobid, char *oname, int pid) {
@@ -1134,6 +1144,9 @@ void s_process_runjob_ok(int jobid, char *oname, int pid) {
     p->pid = pid;
     p->output_filename = oname;
     pinfo_set_start_time(&p->info);
+    /* This is the moment the jobid -> output file mapping is born; without a
+     * prompt snapshot a crash would leave the log file orphaned. */
+    state_mark_dirty();
 }
 
 void s_send_runjob(int s, int jobid) {
@@ -1670,6 +1683,7 @@ void s_move_urgent(int s, int jobid) {
     tmp1->next = p->next;
     p->next = firstjob->next;
     firstjob->next = p;
+    state_mark_dirty();
     send_urgent_ok(s);
 }
 
@@ -1697,6 +1711,7 @@ void s_swap_jobs(int s, int jobid1, int jobid2) {
     p1->next = p2->next;
     p2->next = tmp;
 
+    state_mark_dirty();
     send_swap_jobs_ok(s);
 }
 
@@ -1897,4 +1912,359 @@ void s_get_logdir(int s) {
 void s_set_logdir(const char* path) {
     logdir = realloc(logdir, strlen(path) + 1);
     strcpy(logdir, path);
+}
+
+/* ---------------------------------------------------------------------------
+ * State persistence: (de)serialize the queues to/from JSON. Lives here
+ * because it needs the queue statics; the file handling is in state.c.
+ * The display-oriented serializer above (add_job_to_json_array) emits only
+ * the listing columns, so this one is separate and round-trip complete.
+ */
+
+static const char *jstate_key(enum Jobstate s) {
+    switch (s) {
+        case QUEUED:
+            return "queued";
+        case ALLOCATING:
+            return "allocating";
+        case RUNNING:
+            return "running";
+        case FINISHED:
+            return "finished";
+        case SKIPPED:
+            return "skipped";
+        case HOLDING_CLIENT:
+            return "holding_client";
+    }
+    return "unknown";
+}
+
+static int jstate_from_key(const char *k, enum Jobstate *out) {
+    static const struct {
+        const char *key;
+        enum Jobstate state;
+    } map[] = {
+            {"queued",         QUEUED},
+            {"allocating",     ALLOCATING},
+            {"running",        RUNNING},
+            {"finished",       FINISHED},
+            {"skipped",        SKIPPED},
+            {"holding_client", HOLDING_CLIENT},
+    };
+    size_t i;
+
+    if (k == 0)
+        return 0;
+    for (i = 0; i < sizeof(map) / sizeof(map[0]); i++) {
+        if (strcmp(k, map[i].key) == 0) {
+            *out = map[i].state;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static cJSON *job_to_json(const struct Job *p) {
+    cJSON *job = cJSON_CreateObject();
+
+    if (job == 0)
+        return 0;
+
+    cJSON_AddNumberToObject(job, "id", p->jobid);
+    cJSON_AddStringToObject(job, "state", jstate_key(p->state));
+    cJSON_AddStringToObject(job, "command", p->command ? p->command : "");
+    if (p->label)
+        cJSON_AddStringToObject(job, "label", p->label);
+    if (p->output_filename)
+        cJSON_AddStringToObject(job, "output", p->output_filename);
+    cJSON_AddNumberToObject(job, "store_output", p->store_output);
+    cJSON_AddNumberToObject(job, "pid", p->pid);
+    cJSON_AddNumberToObject(job, "should_keep_finished", p->should_keep_finished);
+    cJSON_AddNumberToObject(job, "num_slots", p->num_slots);
+    cJSON_AddNumberToObject(job, "num_gpus", p->num_gpus);
+    cJSON_AddNumberToObject(job, "wait_free_gpus", p->wait_free_gpus);
+    cJSON_AddNumberToObject(job, "dependency_errorlevel", p->dependency_errorlevel);
+    if (p->num_gpus > 0 && p->gpu_ids != 0)
+        cJSON_AddItemToObject(job, "gpu_ids",
+                              cJSON_CreateIntArray(p->gpu_ids, p->num_gpus));
+    if (p->depend_on_size > 0 && p->depend_on != 0)
+        cJSON_AddItemToObject(job, "depend_on",
+                              cJSON_CreateIntArray(p->depend_on, p->depend_on_size));
+    if (p->state == FINISHED || p->state == SKIPPED) {
+        cJSON *r = cJSON_CreateObject();
+        if (r != 0) {
+            cJSON_AddNumberToObject(r, "errorlevel", p->result.errorlevel);
+            cJSON_AddNumberToObject(r, "died_by_signal", p->result.died_by_signal);
+            cJSON_AddNumberToObject(r, "signal", p->result.signal);
+            cJSON_AddNumberToObject(r, "user_ms", p->result.user_ms);
+            cJSON_AddNumberToObject(r, "system_ms", p->result.system_ms);
+            cJSON_AddNumberToObject(r, "real_ms", p->result.real_ms);
+            cJSON_AddNumberToObject(r, "skipped", p->result.skipped);
+            cJSON_AddItemToObject(job, "result", r);
+        }
+    }
+    /* The Procinfo text (environment dump etc.) is deliberately not
+     * persisted: it can be KBs per job and the snapshot is rewritten on
+     * every mutation. Timestamps are enough for `ts -i`. */
+    cJSON_AddNumberToObject(job, "enqueue_time", (double) p->info.enqueue_time.tv_sec);
+    cJSON_AddNumberToObject(job, "start_time", (double) p->info.start_time.tv_sec);
+    cJSON_AddNumberToObject(job, "end_time", (double) p->info.end_time.tv_sec);
+    return job;
+}
+
+char *jobs_state_to_string() {
+    cJSON *root, *arr, *job;
+    struct Job *p;
+    char *text;
+
+    root = cJSON_CreateObject();
+    arr = cJSON_CreateArray();
+    if (root == 0 || arr == 0) {
+        cJSON_Delete(root);
+        cJSON_Delete(arr);
+        warning("State snapshot: out of memory");
+        return 0;
+    }
+    cJSON_AddNumberToObject(root, "version", 1);
+    cJSON_AddNumberToObject(root, "last_jobid", jobids);
+    cJSON_AddItemToObject(root, "jobs", arr);
+
+    /* Oldest history first, then the live queue */
+    for (p = first_finished_job; p != 0; p = p->next) {
+        job = job_to_json(p);
+        if (job != 0)
+            cJSON_AddItemToArray(arr, job);
+    }
+    for (p = firstjob; p != 0; p = p->next) {
+        job = job_to_json(p);
+        if (job != 0)
+            cJSON_AddItemToArray(arr, job);
+    }
+
+    text = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (text == 0)
+        warning("State snapshot: could not serialize the job list");
+    return text;
+}
+
+char *job_to_history_line(const struct Job *p) {
+    cJSON *job = job_to_json(p);
+    char *text, *line;
+    size_t len;
+
+    if (job == 0)
+        return 0;
+    text = cJSON_PrintUnformatted(job);
+    cJSON_Delete(job);
+    if (text == 0)
+        return 0;
+
+    len = strlen(text);
+    line = malloc(len + 2);
+    if (line != 0) {
+        memcpy(line, text, len);
+        line[len] = '\n';
+        line[len + 1] = '\0';
+    }
+    free(text);
+    return line;
+}
+
+static char *dup_json_string(const cJSON *item) {
+    char *res;
+
+    if (item == 0 || item->type != cJSON_String || item->valuestring == 0)
+        return 0;
+    res = malloc(strlen(item->valuestring) + 1);
+    if (res != 0)
+        strcpy(res, item->valuestring);
+    return res;
+}
+
+static int json_int(const cJSON *obj, const char *key, int dflt) {
+    cJSON *it = cJSON_GetObjectItem(obj, key);
+
+    if (it == 0 || it->type != cJSON_Number)
+        return dflt;
+    return it->valueint;
+}
+
+static double json_double(const cJSON *obj, const char *key, double dflt) {
+    cJSON *it = cJSON_GetObjectItem(obj, key);
+
+    if (it == 0 || it->type != cJSON_Number)
+        return dflt;
+    return it->valuedouble;
+}
+
+static int *json_int_array(const cJSON *obj, const char *key, int *count) {
+    cJSON *arr = cJSON_GetObjectItem(obj, key);
+    int n, i;
+    int *res;
+
+    *count = 0;
+    if (arr == 0 || arr->type != cJSON_Array)
+        return 0;
+    n = cJSON_GetArraySize(arr);
+    if (n <= 0)
+        return 0;
+    res = malloc(n * sizeof(int));
+    if (res == 0)
+        return 0;
+    for (i = 0; i < n; i++) {
+        cJSON *it = cJSON_GetArrayItem(arr, i);
+        res[i] = (it != 0 && it->type == cJSON_Number) ? it->valueint : -1;
+    }
+    *count = n;
+    return res;
+}
+
+/* Rebuild the finished list from a snapshot taken by a previous server.
+ * Everything lands in the finished list: a restored server cannot resume
+ * anything, because each job is executed by its own client process, and
+ * those died with the old server. */
+void jobs_state_from_string(const char *text) {
+    cJSON *root, *arr, *item;
+    int maxid = -1;
+    int saved_next;
+
+    root = cJSON_Parse(text);
+    if (root == 0) {
+        warning("State file is not valid JSON; starting with an empty queue");
+        return;
+    }
+    if (json_int(root, "version", -1) != 1) {
+        warning("State file has an unknown version; ignoring it");
+        cJSON_Delete(root);
+        return;
+    }
+
+    arr = cJSON_GetObjectItem(root, "jobs");
+    if (arr != 0 && arr->type == cJSON_Array) {
+        for (item = arr->child; item != 0; item = item->next) {
+            struct Job *p;
+            enum Jobstate st;
+            cJSON *r, *state_it;
+            const char *state_key;
+            char *cmd;
+
+            cmd = dup_json_string(cJSON_GetObjectItem(item, "command"));
+            if (cmd == 0 || cmd[0] == '\0') {
+                free(cmd);
+                continue;
+            }
+            state_it = cJSON_GetObjectItem(item, "state");
+            state_key = (state_it != 0 && state_it->type == cJSON_String)
+                        ? state_it->valuestring : 0;
+            if (!jstate_from_key(state_key, &st)) {
+                free(cmd);
+                continue;
+            }
+
+            p = (struct Job *) calloc(1, sizeof(*p));
+            if (p == 0) {
+                free(cmd);
+                break;
+            }
+            pinfo_init(&p->info);
+            p->command = cmd;
+            p->jobid = json_int(item, "id", 0);
+            p->label = dup_json_string(cJSON_GetObjectItem(item, "label"));
+            p->output_filename =
+                    dup_json_string(cJSON_GetObjectItem(item, "output"));
+            p->store_output = json_int(item, "store_output", 0);
+            p->pid = json_int(item, "pid", 0);
+            /* It sits in the finished list now, whatever it was before */
+            p->should_keep_finished = 1;
+            p->num_slots = json_int(item, "num_slots", 1);
+            p->num_gpus = json_int(item, "num_gpus", 0);
+            p->wait_free_gpus = json_int(item, "wait_free_gpus", 1);
+            p->dependency_errorlevel =
+                    json_int(item, "dependency_errorlevel", 0);
+            {
+                /* No ids in the snapshot (job never got its GPUs assigned):
+                 * keep the requested count for display, and keep the
+                 * s_newjob invariant that gpu_ids is always an allocated
+                 * array of at least num_gpus+1 ints -- s_job_info reads
+                 * gpu_ids[0] even for jobs with no GPUs at all. */
+                int ngpu = 0;
+                p->gpu_ids = json_int_array(item, "gpu_ids", &ngpu);
+                if (p->gpu_ids != 0) {
+                    p->num_gpus = ngpu;
+                } else {
+                    p->gpu_ids = malloc((p->num_gpus + 1) * sizeof(int));
+                    if (p->gpu_ids != 0)
+                        memset(p->gpu_ids, -1,
+                               (p->num_gpus + 1) * sizeof(int));
+                }
+            }
+            p->depend_on = json_int_array(item, "depend_on", &p->depend_on_size);
+
+            r = cJSON_GetObjectItem(item, "result");
+            if (r != 0 && r->type == cJSON_Object) {
+                p->result.errorlevel = json_int(r, "errorlevel", -1);
+                p->result.died_by_signal = json_int(r, "died_by_signal", 0);
+                p->result.signal = json_int(r, "signal", 0);
+                p->result.user_ms = (float) json_double(r, "user_ms", 0);
+                p->result.system_ms = (float) json_double(r, "system_ms", 0);
+                p->result.real_ms = (float) json_double(r, "real_ms", 0);
+                p->result.skipped = json_int(r, "skipped", 0);
+            }
+
+            p->info.enqueue_time.tv_sec =
+                    (time_t) json_double(item, "enqueue_time", 0);
+            p->info.start_time.tv_sec =
+                    (time_t) json_double(item, "start_time", 0);
+            p->info.end_time.tv_sec = (time_t) json_double(item, "end_time", 0);
+
+            switch (st) {
+                case FINISHED:
+                case SKIPPED:
+                    p->state = st;
+                    break;
+                case RUNNING:
+                    /* Its client died with the old server, but the output
+                     * file it left behind shows how far it got. */
+                    p->state = FINISHED;
+                    p->result.errorlevel = -1;
+                    p->result.died_by_signal = 0;
+                    p->result.skipped = 0;
+                    /* We do not know when it died; the last write to its
+                     * output file is the closest honest estimate. */
+                    if (p->output_filename != 0) {
+                        struct stat sb;
+                        if (stat(p->output_filename, &sb) == 0)
+                            p->info.end_time.tv_sec = sb.st_mtime;
+                    }
+                    if (p->info.end_time.tv_sec == 0)
+                        p->info.end_time = p->info.start_time;
+                    pinfo_addinfo(&p->info, 100,
+                                  "Exit status: lost on server restart\n");
+                    break;
+                default:
+                    /* QUEUED / ALLOCATING / HOLDING_CLIENT: never started.
+                     * The command is preserved for a manual re-run. */
+                    p->state = SKIPPED;
+                    p->result.errorlevel = -1;
+                    p->result.skipped = 1;
+                    pinfo_addinfo(&p->info, 120,
+                                  "Not restored after server restart; "
+                                  "re-run manually if still needed\n");
+                    break;
+            }
+
+            if (p->jobid > maxid)
+                maxid = p->jobid;
+            new_finished_job(p);
+            last_finished_jobid = p->jobid;
+        }
+    }
+
+    /* New jobs must never reuse a restored id, or old logs would become
+     * ambiguous. */
+    saved_next = json_int(root, "last_jobid", 0);
+    jobids = (saved_next > maxid + 1) ? saved_next : maxid + 1;
+
+    cJSON_Delete(root);
 }

@@ -1,5 +1,13 @@
 #!/bin/bash
 
+# Keep the state persistence away from the developer's real queue state and
+# make reruns deterministic: a stale state file would be restored into the
+# first server these tests spawn and skew every job count below.
+TS_STATE_FILE="$PWD/ts-test-state.json"
+TS_HISTORY_FILE="$PWD/ts-test-history.jsonl"
+export TS_STATE_FILE TS_HISTORY_FILE
+rm -f "$TS_STATE_FILE" "$TS_HISTORY_FILE"
+
 # Some simple tasks
 ./ts -K
 ./ts ls
@@ -321,6 +329,77 @@ if ./ts --get_gpu_free_perc > /dev/null 2>&1; then
   fi
   unset TS_VISIBLE_DEVICES
   ./ts -K
+fi
+
+# State persistence: a crashed server must come back knowing the old jobs,
+# their output files, and the jobid counter; a clean `ts -K` must not.
+if command -v pkill > /dev/null 2>&1; then
+  ./ts -K
+  rm -f "$TS_STATE_FILE" "$TS_HISTORY_FILE"
+  ./ts echo persist_marker > /dev/null   # job 0; the server inherits this argv
+  ./ts -w
+  ./ts ls > /dev/null                    # job 1
+  ./ts -w
+  ./ts -f sleep 60 &                     # job 2: RUNNING at the crash
+  C2=$!
+  sleep 1
+  ./ts -f -N 4 sleep 60 &                # job 3: stuck QUEUED (max_slots is 1)
+  C3=$!
+  sleep 2
+  if [ ! -s "$TS_STATE_FILE" ]; then
+    echo "Error: no state snapshot was written."
+    exit 1
+  fi
+  # Crash: SIGKILL the server (found by the argv it inherited) and the clients
+  pkill -9 -f 'ts echo persist_marker'
+  kill -9 $C2 $C3 2> /dev/null
+  wait $C2 $C3 2> /dev/null
+  pkill -9 -f '^sleep 60' 2> /dev/null
+  sleep 1
+  # The next client spawns a fresh server, which must load the snapshot
+  LINES=`./ts -l | grep -c finished`
+  if [ $LINES -lt 3 ]; then
+    echo "Error: finished jobs were not restored after a crash."
+    ./ts -l
+    exit 1
+  fi
+  if [ `./ts -l | grep -c skipped` -lt 1 ]; then
+    echo "Error: the queued job was not preserved as skipped."
+    exit 1
+  fi
+  if ! ./ts -i 2 | grep -q "lost on server restart"; then
+    echo "Error: the running job was not marked lost."
+    exit 1
+  fi
+  if ! ./ts -c 0 | grep -aq persist_marker; then
+    echo "Error: a restored job's log is not readable anymore."
+    exit 1
+  fi
+  NEWID=`./ts echo x`
+  ./ts -w
+  if [ "$NEWID" -lt 4 ]; then
+    echo "Error: the jobid counter was not restored (got $NEWID)."
+    exit 1
+  fi
+  if [ `wc -l < "$TS_HISTORY_FILE"` -lt 3 ]; then
+    echo "Error: the history file is incomplete."
+    exit 1
+  fi
+  # A clean kill deletes the snapshot (the queue is intentionally gone) but
+  # never the history
+  ./ts -K
+  sleep 1
+  if [ -e "$TS_STATE_FILE" ]; then
+    echo "Error: the state snapshot survived a clean ts -K."
+    exit 1
+  fi
+  if [ ! -s "$TS_HISTORY_FILE" ]; then
+    echo "Error: the history file was lost on a clean ts -K."
+    exit 1
+  fi
+  rm -f "$TS_HISTORY_FILE"
+else
+  echo "  (skipping the state persistence test: pkill not available)"
 fi
 
 echo "All tests passed."

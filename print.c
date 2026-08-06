@@ -51,7 +51,18 @@ int fd_nprintf(int fd, int maxsize, const char *fmt, ...)
 }
 
 char *ints_to_chars(int *array, int n, const char *delim) {
-    char *tmp = malloc(n * sizeof(char) + n * strlen(delim) * sizeof(char) + 1);
+    char *tmp;
+
+    if (array == 0 || n <= 0) {
+        /* Some callers ask for one element even when the count is 0 */
+        tmp = malloc(1);
+        if (tmp != 0)
+            tmp[0] = '\0';
+        return tmp;
+    }
+    /* 12 chars per int: enough for "-2147483648". The old n*1 sizing
+     * overflowed as soon as an id needed two digits. */
+    tmp = malloc(n * 12 + n * strlen(delim) + 1);
     int j = 0;
     for (int i = 0; i < n; i++) {
         j += sprintf(tmp + j, "%d", array[i]);

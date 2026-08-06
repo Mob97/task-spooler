@@ -180,6 +180,10 @@ void server_main(int notify_fd, char *_path) {
 
     path = _path;
 
+    /* Resolve the state file paths while relative ones still mean what the
+     * user meant: we are about to chdir away. */
+    state_init(path);
+
     /* Move the server to the socket directory */
     dirpath = malloc(strlen(path) + 1);
     strcpy(dirpath, path);
@@ -208,6 +212,10 @@ void server_main(int notify_fd, char *_path) {
     set_default_maxslots();
 
     initialize_log_dir();
+
+    /* Bring back the job list a previous server left behind, before any
+     * client can connect and see an empty queue. */
+    state_load();
 
     notify_parent(notify_fd);
 
@@ -304,12 +312,19 @@ static void server_loop(int ls) {
                 s_newjob_ok(wake_conn);
             }
         }
+
+        /* One write per loop pass coalesces all the mutations the events
+         * above made; pure queries never mark the state dirty. */
+        state_save_if_dirty();
     }
 
     end_server(ls);
 }
 
 static void end_server(int ls) {
+    /* An explicit `ts -K` keeps its historical meaning: the queue is gone.
+     * The state file only survives crashes and reboots. */
+    state_discard();
     close(ls);
     unlink(path);
     /* This comes from the parent, in the fork after server_main.

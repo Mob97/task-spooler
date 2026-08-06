@@ -42,6 +42,7 @@ set(TASK_SPOOLER_SOURCES
         server.c
         server_start.c
         signals.c
+        state.c
         tail.c
         cjson/cJSON.c)
 
