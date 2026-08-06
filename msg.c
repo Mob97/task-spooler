@@ -33,26 +33,35 @@ void send_bytes(const int fd, const char *data, int bytes)
     }
 }
 
+/* Returns the number of bytes received, or -1 on error. A short count means
+ * the peer closed before sending everything it announced. */
 int recv_bytes(const int fd, char *data, int bytes)
 {
     int res;
     int offset = 0;
 
-    while(1)
+    while(bytes > 0)
     {
         res = recv(fd, data + offset, bytes, 0);
         if(res == -1)
         {
             warning("Receiving %i bytes from %i.", bytes, fd);
-            break;
+            return -1;
         }
-        if(res == bytes)
-            break;
+        if(res == 0)
+        {
+            /* The peer closed with bytes still outstanding. We must not loop:
+             * recv() returns 0 forever on a closed socket, and the server is
+             * single threaded, so spinning here freezes the whole queue. */
+            warning("Peer %i closed with %i of %i bytes outstanding.", fd,
+                    bytes, bytes + offset);
+            return offset;
+        }
         offset += res;
         bytes -= res;
     }
 
-    return res;
+    return offset;
 }
 
 void send_msg(const int fd, const struct Msg *m)

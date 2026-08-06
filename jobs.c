@@ -755,38 +755,60 @@ int s_newjob(int s, struct Msg *m) {
 
     pinfo_set_enqueue_time(&p->info);
 
-    /* load the command */
-    p->command = malloc(m->u.newjob.command_size);
+    /* load the command.
+     * calloc, not malloc: these buffers are printed with "%s" (here via
+     * pinfo_addinfo, and p->command by dump_job_struct whenever a warning or
+     * error dumps the job list). If the peer disconnects mid-transfer the
+     * buffer is only partly filled, and without the zeroing there would be no
+     * terminator inside it for those to stop at. */
+    p->command = calloc(1, m->u.newjob.command_size);
     if (p->command == 0)
         error("Cannot allocate memory in s_newjob command_size (%i)",
               m->u.newjob.command_size);
     res = recv_bytes(s, p->command, m->u.newjob.command_size);
-    if (res == -1)
-        error("wrong bytes received");
+    /* A short count means the peer closed part-way through. Drop the job and
+     * report it, rather than queueing one built from a truncated command --
+     * and rather than killing the server over one dying client. */
+    if (res != m->u.newjob.command_size) {
+        warning("Incomplete command for jobid %i: got %i of %i bytes. "
+                "Dropping the job.", p->jobid, res, m->u.newjob.command_size);
+        s_removejob(p->jobid);
+        return -1;
+    }
 
     /* load the label */
     if (m->u.newjob.label_size > 0) {
         char *ptr;
-        ptr = (char *) malloc(m->u.newjob.label_size);
+        ptr = (char *) calloc(1, m->u.newjob.label_size);
         if (ptr == 0)
             error("Cannot allocate memory in s_newjob label_size(%i)",
                   m->u.newjob.label_size);
         res = recv_bytes(s, ptr, m->u.newjob.label_size);
-        if (res == -1)
-            error("wrong bytes received");
+        if (res != m->u.newjob.label_size) {
+            warning("Incomplete label for jobid %i: got %i of %i bytes. "
+                    "Dropping the job.", p->jobid, res, m->u.newjob.label_size);
+            free(ptr);
+            s_removejob(p->jobid);
+            return -1;
+        }
         p->label = ptr;
     }
 
     /* load the info */
     if (m->u.newjob.env_size > 0) {
         char *ptr;
-        ptr = (char *) malloc(m->u.newjob.env_size);
+        ptr = (char *) calloc(1, m->u.newjob.env_size);
         if (ptr == 0)
             error("Cannot allocate memory in s_newjob env_size(%i)",
                   m->u.newjob.env_size);
         res = recv_bytes(s, ptr, m->u.newjob.env_size);
-        if (res == -1)
-            error("wrong bytes received");
+        if (res != m->u.newjob.env_size) {
+            warning("Incomplete environment for jobid %i: got %i of %i bytes. "
+                    "Dropping the job.", p->jobid, res, m->u.newjob.env_size);
+            free(ptr);
+            s_removejob(p->jobid);
+            return -1;
+        }
         pinfo_addinfo(&p->info, m->u.newjob.env_size + 100,
                       "Environment:\n%s", ptr);
         free(ptr);
@@ -843,7 +865,7 @@ int next_run_job() {
 
 #ifndef CPU
     /* Query GPUs */
-    int numFree;
+    int numFree = 0;
     int *freeGpuList = getGpuList(&numFree);
 #endif
 
@@ -852,12 +874,17 @@ int next_run_job() {
     while (p != 0) {
         if (p->state == QUEUED || p->state == ALLOCATING) {
 #ifndef CPU
-            if (freeGpuList == NULL) {
+            /* A NULL list means NVML could not be queried at all: the driver
+             * is reloading, a GPU fell off the bus, TS_VISIBLE_DEVICES is
+             * empty... Jobs wanting GPUs have to wait for that to clear, but
+             * jobs that need none must keep running -- otherwise a transient
+             * driver hiccup silently stops the entire queue. */
+            if (freeGpuList == NULL && p->num_gpus) {
                 p = p->next;
                 continue;
             }
 
-            if (p->num_gpus && p->wait_free_gpus) {
+            if (freeGpuList != NULL && p->num_gpus && p->wait_free_gpus) {
                 if (numFree < p->num_gpus) {
                     /* if fewer GPUs than required then next */
                     p = p->next;

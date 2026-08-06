@@ -135,8 +135,15 @@ static int get_max_descriptors() {
     res = getrlimit(RLIMIT_NOFILE, &rlim);
     if (res != 0)
         warning("getrlimit for open files");
+    else if (rlim.rlim_cur == RLIM_INFINITY || rlim.rlim_cur > (rlim_t) INT_MAX)
+        /* rlim_cur is unsigned: subtracting MARGIN from RLIM_INFINITY wraps
+         * around and lands on a negative int, which used to trip the "Too few
+         * opened descriptors" error below and stop the server from starting
+         * at all. There is no meaningful limit here, so let the FD_SETSIZE
+         * clamp decide. */
+        max = INT_MAX;
     else
-        max = rlim.rlim_cur - MARGIN;
+        max = (int) rlim.rlim_cur - MARGIN;
 
     str = getenv("TS_MAXCONN");
     if (str != NULL) {
@@ -384,8 +391,17 @@ client_read(int index) {
         case KILL_SERVER:
             return BREAK; /* break in the parent*/
             break;
-        case NEWJOB:
-            client_cs[index].jobid = s_newjob(s, &m);
+        case NEWJOB: {
+            int jobid = s_newjob(s, &m);
+            if (jobid == -1) {
+                /* The client vanished part-way through enqueuing. s_newjob
+                 * has already dropped the partial job, so the connection is
+                 * all that is left to tidy up. */
+                client_cs[index].hasjob = 0;
+                clean_after_client_disappeared(s, index);
+                break;
+            }
+            client_cs[index].jobid = jobid;
             client_cs[index].hasjob = 1;
             if (!job_is_holding_client(client_cs[index].jobid))
                 s_newjob_ok(index);
@@ -393,6 +409,7 @@ client_read(int index) {
                 s_newjob_nok(index);
                 clean_after_client_disappeared(s, index);
             }
+        }
             break;
         case RUNJOB_OK: {
             char *buffer = 0;

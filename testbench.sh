@@ -244,4 +244,83 @@ if ./ts --get_gpu_free_perc > /dev/null 2>&1; then
   ./ts -K
 fi
 
+# A client that announces a payload and then disconnects without sending it
+# used to spin recv_bytes() forever. The server is single threaded, so that
+# froze the whole queue with no way out but killing it.
+SRCDIR=`dirname "$0"`
+TRUNC_C=/tmp/ts_trunc_$$.c
+TRUNC_BIN=/tmp/ts_trunc_$$
+cat > "$TRUNC_C" <<'TRUNC_EOF'
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <string.h>
+#include <stdio.h>
+#include <unistd.h>
+#include "main.h"
+int main(int argc, char **argv) {
+    int s;
+    struct sockaddr_un addr;
+    struct Msg m;
+    if (argc < 2) return 2;
+    s = socket(AF_UNIX, SOCK_STREAM, 0);
+    addr.sun_family = AF_UNIX;
+    strcpy(addr.sun_path, argv[1]);
+    if (connect(s, (struct sockaddr *) &addr, sizeof(addr)) == -1) return 1;
+    memset(&m, 0, sizeof(m));
+    m.type = NEWJOB;
+    m.u.newjob.command_size = 4096;   /* promised ... */
+    m.u.newjob.store_output = 1;
+    m.u.newjob.should_keep_finished = 1;
+    m.u.newjob.wait_enqueuing = 1;
+    m.u.newjob.num_slots = 1;
+    m.u.newjob.wait_free_gpus = 1;
+    if (send(s, &m, sizeof(m), 0) != (ssize_t) sizeof(m)) return 1;
+    close(s);                         /* ... never delivered */
+    return 0;
+}
+TRUNC_EOF
+if ${CC:-cc} -std=c11 -D_XOPEN_SOURCE=500 -I"$SRCDIR" "$TRUNC_C" -o "$TRUNC_BIN" 2>/dev/null; then
+  ./ts -K
+  ./ts ls > /dev/null
+  ./ts -w
+  SOCK=${TS_SOCKET:-${TMPDIR:-/tmp}/socket-ts.`id -u`}
+  "$TRUNC_BIN" "$SOCK"
+  sleep 2
+  # Two distinct failures to tell apart: a hang (ts blocks until the timeout),
+  # and a death (ts silently forks a fresh server, so it answers but the
+  # finished list from before is gone).
+  if ! timeout 10 ./ts -l > /tmp/ts_l_$$.out 2>&1; then
+    echo "Error: the server hung after a truncated message."
+    rm -f /tmp/ts_l_$$.out
+    exit 1
+  fi
+  if [ `grep -c finished /tmp/ts_l_$$.out` -lt 1 ]; then
+    echo "Error: the server died after a truncated message (queue lost)."
+    rm -f /tmp/ts_l_$$.out
+    exit 1
+  fi
+  rm -f /tmp/ts_l_$$.out
+  ./ts -K
+else
+  echo "  (skipping truncated-message test: helper did not build)"
+fi
+rm -f "$TRUNC_C" "$TRUNC_BIN"
+
+# GPU builds only: when NVML cannot be queried at all, jobs that need no GPU
+# must still run. An empty TS_VISIBLE_DEVICES makes getGpuList() return NULL,
+# which used to make the scheduler skip every job in the queue.
+if ./ts --get_gpu_free_perc > /dev/null 2>&1; then
+  ./ts -K
+  TS_VISIBLE_DEVICES=""
+  export TS_VISIBLE_DEVICES
+  ./ts ls > /dev/null
+  if ! timeout 20 ./ts -w > /dev/null 2>&1; then
+    echo "Error: a CPU-only job did not run while NVML was unavailable."
+    unset TS_VISIBLE_DEVICES
+    exit 1
+  fi
+  unset TS_VISIBLE_DEVICES
+  ./ts -K
+fi
+
 echo "All tests passed."
