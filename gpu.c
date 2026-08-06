@@ -65,7 +65,7 @@ static int getVisibleGpus(int *visibility) {
 }
 
 int * getGpuList(int *num) {
-    int *gpuList, *visible;
+    int *gpuList = 0, *visible = 0;
     int i, count = 0;
     int numVis;
     nvmlReturn_t result;
@@ -114,6 +114,14 @@ int * getGpuList(int *num) {
     return gpuList;
 
     Error:
+        /* Reached only via goto, so the success path above has already
+         * returned and these are still owned by us. This runs on every
+         * scheduler tick, so leaking here would accumulate steadily. */
+        free(visible);
+        free(gpuList);
+        /* Callers read *num even when we fail; leaving it untouched would
+         * hand them whatever was on the stack. */
+        *num = 0;
         result = nvmlShutdown();
         if (NVML_SUCCESS != result)
             warning("Failed to shutdown NVML: %s", nvmlErrorString(result));
