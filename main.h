@@ -372,6 +372,26 @@ void dump_notifies_struct(FILE *out);
 
 void joblist_dump(int fd);
 
+/* jobs.c: state (de)serialization, used by state.c */
+char *jobs_state_to_string();
+
+void jobs_state_from_string(const char *text);
+
+char *job_to_history_line(const struct Job *p);
+
+/* state.c: persistence of the job list across server restarts */
+void state_init(const char *socket_path);
+
+void state_load();
+
+void state_mark_dirty();
+
+void state_save_if_dirty();
+
+void state_discard();
+
+void history_append(const struct Job *p);
+
 const char *jstate2string(enum Jobstate s);
 
 void s_job_info(int s, int jobid);

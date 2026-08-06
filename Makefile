@@ -19,6 +19,7 @@ OBJECTS=main.o \
 	info.o \
 	env.o \
 	tail.o \
+	state.o \
 	cjson/cJSON.o
 TARGET=ts
 INSTALL=install -c
@@ -62,6 +63,7 @@ error.o: error.c main.h
 signals.o: signals.c main.h
 list.o: list.c main.h
 tail.o: tail.c main.h
+state.o: state.c main.h
 gpu.o: gpu.c main.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) $(CUDA_INCLUDE) -c $< -o $@
 cjson/cJSON.o: cjson/cJSON.c cjson/cJSON.h

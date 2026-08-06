@@ -103,6 +103,43 @@ Note that, the installation will create a `bin` folder in `$HOME` if it does not
 To use `ts` anywhere, `$HOME/bin` needs to be added to `$PATH` if it hasn't been done already.
 To use `man`, you may also need to add `$HOME/.local/share/man` to `$MANPATH`.
 
+## Job state & history persistence
+
+The server keeps its queue in RAM, but it also maintains two files so that a
+crash or a reboot does not erase your job information:
+
+* **State snapshot** -- rewritten atomically after every queue change. When a
+  new server starts it loads the snapshot back, so `ts -l` still shows the old
+  jobs and `ts -c <id>` still finds their logs:
+
+  | Job state at the crash | Shown after restart as |
+  |---|---|
+  | finished | unchanged: exit code, times, readable log |
+  | running | finished with E-Level -1, note `lost on server restart`; its partial log shows how far it got |
+  | queued | skipped, note `not restored`; the command is kept for a manual re-run |
+
+  New jobs continue from the old jobid counter, so ids never collide with the
+  restored history. Jobs are **not** re-run automatically.
+
+* **History** -- an append-only JSONL file, one line per finished job, never
+  trimmed (the in-memory finished list is capped at `TS_MAXFINISHED`, default
+  1000). Query it with e.g. `jq 'select(.result.errorlevel != 0)' history-*.jsonl`.
+
+Defaults live under `$XDG_STATE_HOME/ts` or `~/.local/state/ts`, one pair of
+files per socket (`TS_SOCKET`), deliberately **not** in `/tmp`, which is wiped
+on boot. Override with the `TS_STATE_FILE` and `TS_HISTORY_FILE` environment
+variables of the **first** `ts` invocation (the one that spawns the server);
+set either to an empty string to disable it.
+
+An explicit `ts -K` keeps its historical meaning -- the queue is intentionally
+gone -- so it deletes the snapshot. Only crashes, `kill -9` and reboots leave
+it behind. The history file is never deleted.
+
+Note that the snapshot only preserves the *mapping* to the log files. The log
+files themselves must also survive the reboot: the default output directory is
+`/tmp`, which most distributions clear at boot, so point `TMPDIR` (or
+`ts --set_logdir`) at a persistent disk if you care about the logs.
+
 ## Common problems
 * Could NOT find NVML (missing `nvml.h`): install `libnvidia-ml-dev` (Debian /
 Ubuntu) or a CUDA Toolkit, and set `CUDA_HOME`/`CUDA_PATH` if it lives somewhere

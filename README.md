@@ -25,6 +25,9 @@ than high-performance clusters.
 just forget `CUDA_VISIBLE_DEVICES`.
 * Control number of jobs running in parallel.
 * View your job outputs in terminal and/or `txt`.
+* Job list and log locations survive server crashes and reboots, plus a
+permanent JSONL history of every finished job
+(see [INSTALL.md](INSTALL.md#job-state--history-persistence)).
 * Very minimalistic: easy setup and almost no configuration.
 * Terminal agnostic: queue in one terminal and view in another.
 * Jobs can be set to run in foreground or background.
