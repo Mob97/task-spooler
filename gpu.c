@@ -120,17 +120,42 @@ int * getGpuList(int *num) {
         return NULL;
 }
 
+/* GPU ids reach us from the command line (`-g`) and from jobs that were never
+ * allocated any (their gpu_ids are all -1), so they cannot be trusted as
+ * indices into used_gpus. Out-of-range ids are reported and skipped. This also
+ * makes a GPU build on a host with no GPUs safe, as num_total_gpus is then 0
+ * and every id is rejected. */
+static int isValidGpu(int id) {
+    if (used_gpus == 0 || id < 0 || id >= num_total_gpus) {
+        warning("Ignoring out-of-range GPU id %i (valid range 0..%i)", id,
+                num_total_gpus - 1);
+        return 0;
+    }
+    return 1;
+}
+
 void broadcastUsedGpus(int num, const int *list) {
+    if (list == 0)
+        return;
+
     for (int i = 0; i < num; i++)
-        used_gpus[list[i]] = 1;
+        if (isValidGpu(list[i]))
+            used_gpus[list[i]] = 1;
 }
 
 void broadcastFreeGpus(int num, const int *list) {
+    if (list == 0)
+        return;
+
     for (int i = 0; i < num; i++)
-        used_gpus[list[i]] = 0;
+        if (isValidGpu(list[i]))
+            used_gpus[list[i]] = 0;
 }
 
 int isInUse(int id) {
+    /* An id we cannot vouch for must never be handed out to a job */
+    if (used_gpus == 0 || id < 0 || id >= num_total_gpus)
+        return 1;
     return used_gpus[id];
 }
 
