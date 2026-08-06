@@ -25,6 +25,46 @@ static char *shorten(char *line, int len) {
     return newline;
 }
 
+/* Build the "[id,...]&& " prefix shown for jobs that wait on others.
+ *
+ * Important: every snprintf into &buf[pos] must pass the *remaining* space
+ * (buflen - pos), not buflen. With _FORTIFY_SOURCE, glibc's __snprintf_chk
+ * knows the real object size of `buf` and aborts (SIGABRT) if a write at
+ * offset `pos` claims it may use a size that would run past the end. That is
+ * exactly what `ts -l` hit for any job queued with `-W`. */
+static void format_dependstr(char *buf, size_t buflen, const struct Job *p) {
+    int pos = 0;
+    int n;
+
+    buf[0] = '\0';
+    if (p->depend_on_size <= 0 || buflen == 0)
+        return;
+
+    if (p->depend_on[0] == -1)
+        n = snprintf(buf + pos, buflen - pos, "[ ");
+    else
+        n = snprintf(buf + pos, buflen - pos, "[%i", p->depend_on[0]);
+    if (n < 0)
+        return;
+    if ((size_t) n >= buflen - pos)
+        return;
+    pos += n;
+
+    for (int i = 1; i < p->depend_on_size; i++) {
+        if (p->depend_on[i] == -1)
+            n = snprintf(buf + pos, buflen - pos, ", ");
+        else
+            n = snprintf(buf + pos, buflen - pos, ",%i", p->depend_on[i]);
+        if (n < 0)
+            return;
+        if ((size_t) n >= buflen - pos)
+            return;
+        pos += n;
+    }
+
+    snprintf(buf + pos, buflen - pos, "]&& ");
+}
+
 char *joblistdump_headers() {
     char *line;
 
@@ -118,19 +158,7 @@ static char *print_noresult(const struct Job *p) {
         maxlen += 3 + strlen(p->label);
     if (p->depend_on_size) {
         maxlen += sizeof(dependstr);
-        int pos = 0;
-        if (p->depend_on[0] == -1)
-            pos += snprintf(&dependstr[pos], sizeof(dependstr), "[ ");
-        else
-            pos += snprintf(&dependstr[pos], sizeof(dependstr), "[%i", p->depend_on[0]);
-
-        for (int i = 1; i < p->depend_on_size; i++) {
-            if (p->depend_on[i] == -1)
-                pos += snprintf(&dependstr[pos], sizeof(dependstr), ", ");
-            else
-                pos += snprintf(&dependstr[pos], sizeof(dependstr), ",%i", p->depend_on[i]);
-        }
-        pos += snprintf(&dependstr[pos], sizeof(dependstr), "]&& ");
+        format_dependstr(dependstr, sizeof(dependstr), p);
     }
 
     line = (char *) malloc(maxlen);
@@ -215,19 +243,7 @@ static char *print_result(const struct Job *p) {
         maxlen += 3 + strlen(p->label);
     if (p->depend_on_size) {
         maxlen += sizeof(dependstr);
-        int pos = 0;
-        if (p->depend_on[0] == -1)
-            pos += snprintf(&dependstr[pos], sizeof(dependstr), "[ ");
-        else
-            pos += snprintf(&dependstr[pos], sizeof(dependstr), "[%i", p->depend_on[0]);
-
-        for (int i = 1; i < p->depend_on_size; i++) {
-            if (p->depend_on[i] == -1)
-                pos += snprintf(&dependstr[pos], sizeof(dependstr), ", ");
-            else
-                pos += snprintf(&dependstr[pos], sizeof(dependstr), ",%i", p->depend_on[i]);
-        }
-        pos += snprintf(&dependstr[pos], sizeof(dependstr), "]&& ");
+        format_dependstr(dependstr, sizeof(dependstr), p);
     }
 
     line = (char *) malloc(maxlen);
@@ -328,19 +344,7 @@ static char *plainprint_noresult(const struct Job *p) {
 
     if (p->depend_on_size) {
         maxlen += sizeof(dependstr);
-        int pos = 0;
-        if (p->depend_on[0] == -1)
-            pos += snprintf(&dependstr[pos], sizeof(dependstr), "[ ");
-        else
-            pos += snprintf(&dependstr[pos], sizeof(dependstr), "[%i", p->depend_on[0]);
-
-        for (int i = 1; i < p->depend_on_size; i++) {
-            if (p->depend_on[i] == -1)
-                pos += snprintf(&dependstr[pos], sizeof(dependstr), ", ");
-            else
-                pos += snprintf(&dependstr[pos], sizeof(dependstr), ",%i", p->depend_on[i]);
-        }
-        pos += snprintf(&dependstr[pos], sizeof(dependstr), "]&& ");
+        format_dependstr(dependstr, sizeof(dependstr), p);
     }
 
     line = (char *) malloc(maxlen);
@@ -416,19 +420,7 @@ static char *plainprint_result(const struct Job *p) {
 
     if (p->depend_on_size) {
         maxlen += sizeof(dependstr);
-        int pos = 0;
-        if (p->depend_on[0] == -1)
-            pos += snprintf(&dependstr[pos], sizeof(dependstr), "[ ");
-        else
-            pos += snprintf(&dependstr[pos], sizeof(dependstr), "[%i", p->depend_on[0]);
-
-        for (int i = 1; i < p->depend_on_size; i++) {
-            if (p->depend_on[i] == -1)
-                pos += snprintf(&dependstr[pos], sizeof(dependstr), ", ");
-            else
-                pos += snprintf(&dependstr[pos], sizeof(dependstr), ",%i", p->depend_on[i]);
-        }
-        pos += snprintf(&dependstr[pos], sizeof(dependstr), "]&& ");
+        format_dependstr(dependstr, sizeof(dependstr), p);
     }
 
     line = (char *) malloc(maxlen);
