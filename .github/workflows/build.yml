@@ -45,7 +45,15 @@ jobs:
           mkdir build
           cd build
           cmake .. ${{ matrix.cmake_args }}
-          make 
+          make
+
+      # Only the CPU build can run here: a cuda-on binary calls initGPU() at
+      # server start-up, and nvmlInit() fails on a runner with no GPU.
+      - name: "Test"
+        if: ${{ matrix.cuda == 'off' }}
+        run: |
+          cd build
+          bash ../testbench.sh
 
 
   build-macos:

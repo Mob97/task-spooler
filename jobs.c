@@ -1003,23 +1003,33 @@ static int in_notify_list(int jobid) {
 void job_finished(const struct Result *result, int jobid) {
     struct Job *p;
 
-    if (busy_slots <= 0)
-        error("Wrong state in the server. busy_slots = %i instead of greater than 0", busy_slots);
-
     p = findjob(jobid);
-    if (p == 0)
-        error("on jobid %i finished, it doesn't exist", jobid);
+    if (p == 0) {
+        /* The job may have been removed already (`ts -r`) before its client
+         * closed the connection. That is not a reason to kill the server. */
+        warning("on jobid %i finished, it doesn't exist", jobid);
+        return;
+    }
 
 #ifndef CPU
-    /* Recycle GPUs */
-    broadcastFreeGpus(p->num_gpus, p->gpu_ids);
+    /* Recycle GPUs. Only a job that actually started holds any: one cancelled
+     * while still QUEUED/ALLOCATING has its gpu_ids filled with -1. */
+    if (p->state == RUNNING && p->num_gpus)
+        broadcastFreeGpus(p->num_gpus, p->gpu_ids);
 #endif
 
     /* The job may be not only in running state, but also in other states, as
      * we call this to clean up the jobs list in case of the client closing the
-     * connection. */
-    if (p->state == RUNNING)
-        busy_slots = busy_slots - p->num_slots;
+     * connection. Only a running job holds slots. */
+    if (p->state == RUNNING) {
+        if (busy_slots < p->num_slots) {
+            warning("Wrong state in the server. busy_slots = %i, but jobid %i "
+                    "holds %i slots. Clamping to 0.",
+                    busy_slots, jobid, p->num_slots);
+            busy_slots = 0;
+        } else
+            busy_slots = busy_slots - p->num_slots;
+    }
 
     /* Mark state */
     if (result->skipped)

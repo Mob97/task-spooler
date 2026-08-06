@@ -138,7 +138,7 @@ static void run_gzip(int fd_out, int fd_in) {
 
 static void run_child(int fd_send_filename, char* tmpdir) {
     char *outfname;
-    char errfname[sizeof outfname + 2]; /* .e */
+    char *errfname = 0; /* the output file name plus ".e" */
     int namesize;
     int outfd;
     int err;
@@ -181,14 +181,16 @@ static void run_child(int fd_send_filename, char* tmpdir) {
             assert(err != -1);
             if (command_line.stderr_apart) {
                 int errfd;
-                strncpy(errfname, outfname_full, sizeof errfname);
-                strncat(errfname, ".e", 2 + 1);
+                errfname = malloc(strlen(outfname_full) + sizeof ".e");
+                strcpy(errfname, outfname_full);
+                strcat(errfname, ".e");
                 errfd = open(errfname, O_CREAT | O_WRONLY | O_TRUNC, 0600);
-                assert(err == 0);
+                assert(errfd != -1);
                 err = dup2(errfd, 2);
-                assert(err == 0);
+                assert(err != -1);
                 err = close(errfd);
                 assert(err == 0);
+                free(errfname);
             } else {
                 err = dup2(p[1], 2);
                 assert(err != -1);
@@ -204,11 +206,13 @@ static void run_child(int fd_send_filename, char* tmpdir) {
             dup2(outfd, 1); /* stdout */
             if (command_line.stderr_apart) {
                 int errfd;
-                strncpy(errfname, outfname_full, sizeof errfname);
-                strncat(errfname, ".e", 2 + 1);
+                errfname = malloc(strlen(outfname_full) + sizeof ".e");
+                strcpy(errfname, outfname_full);
+                strcat(errfname, ".e");
                 errfd = open(errfname, O_CREAT | O_WRONLY | O_TRUNC, 0600);
                 dup2(errfd, 2);
                 close(errfd);
+                free(errfname);
             } else
                 dup2(outfd, 2);
             close(outfd);

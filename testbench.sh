@@ -157,3 +157,91 @@ if [ $? -ne 0 ]; then
 fi
 
 ./ts -K
+
+# --- Regression tests for previously fixed crashes ------------------------
+
+# A dead server is not directly visible: the next ts silently unlinks the stale
+# socket and forks a fresh one. We detect it instead by leaving a job in the
+# finished list, which only survives if the server itself survived.
+
+# Cancelling a job that never ran used to kill the server: job_finished()
+# started with `if (busy_slots <= 0) error(...)`, and error() is exit(-1).
+# A job asking for more slots than the maximum stays QUEUED forever while
+# busy_slots is still 0, so killing its client hit exactly that.
+./ts -K
+./ts -S 1
+./ts ls > /dev/null
+./ts -w
+./ts -f -N 4 sleep 60 &
+CLIENT=$!
+sleep 1
+kill $CLIENT 2> /dev/null
+wait $CLIENT 2> /dev/null
+sleep 1
+LINES=`./ts -l | grep finished | wc -l`
+if [ $LINES -lt 1 ]; then
+  echo "Error: the server died after cancelling a queued job."
+  exit 1
+fi
+
+./ts -K
+
+# -E sized the stderr file name buffer with sizeof(char*) == 8 rather than the
+# path length, so any realistic output path overflowed it.
+JOBID=`./ts -E sh -c 'echo to_stdout; echo to_stderr >&2'`
+./ts -w $JOBID
+if [ $? -ne 0 ]; then
+  echo "Error in -E: the job did not finish cleanly."
+  exit 1
+fi
+OUTFILE=`./ts -o $JOBID`
+# The output file opens with a line recording the command, and that line quotes
+# the markers we are looking for, so skip it before inspecting the real output.
+# grep -a because that header is terminated by a NUL byte.
+if ! tail -n +2 "$OUTFILE" | grep -aq to_stdout; then
+  echo "Error in -E: stdout was not captured."
+  exit 1
+fi
+if tail -n +2 "$OUTFILE" | grep -aq to_stderr; then
+  echo "Error in -E: stderr was not split out of the main output."
+  exit 1
+fi
+if ! grep -aq to_stderr "$OUTFILE.e"; then
+  echo "Error in -E: stderr was not written to the .e file."
+  exit 1
+fi
+
+./ts -K
+
+# -z -E additionally asserted that dup2() returns 0, which it never does.
+JOBID=`./ts -z -E sh -c 'echo to_stdout; echo to_stderr >&2'`
+./ts -w $JOBID
+if [ $? -ne 0 ]; then
+  echo "Error in -z -E: the job did not finish cleanly."
+  exit 1
+fi
+
+./ts -K
+
+# GPU builds only: a job still waiting for GPUs has its gpu_ids filled with -1,
+# and job_finished() released them unconditionally, writing to used_gpus[-1].
+# Skipped on CPU builds and on hosts without a usable GPU.
+if ./ts --get_gpu_free_perc > /dev/null 2>&1; then
+  ./ts -S 1
+  ./ts ls > /dev/null
+  ./ts -w
+  ./ts -G 99 -f sleep 60 &
+  CLIENT=$!
+  sleep 1
+  kill $CLIENT 2> /dev/null
+  wait $CLIENT 2> /dev/null
+  sleep 1
+  LINES=`./ts -l | grep finished | wc -l`
+  if [ $LINES -lt 1 ]; then
+    echo "Error: the server died after cancelling a job waiting for GPUs."
+    exit 1
+  fi
+  ./ts -K
+fi
+
+echo "All tests passed."
