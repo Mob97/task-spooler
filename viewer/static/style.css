@@ -1,0 +1,208 @@
+/* Adapted from the ts-webui stylesheet; GPU-card and modal rules dropped. */
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --ink: #1c2330; --muted: #68738a;
+  --line: #e3e7ee; --accent: #2563eb; --danger: #dc2626; --ok: #16a34a;
+  --warn: #d97706; --chip-bg: #eef1f6;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  font: 14px/1.45 system-ui, "Segoe UI", Roboto, sans-serif;
+  background: var(--bg); color: var(--ink);
+}
+button {
+  font: inherit; padding: 5px 12px; border: 1px solid var(--line);
+  border-radius: 6px; background: var(--panel); color: var(--ink); cursor: pointer;
+}
+button:hover { border-color: var(--accent); color: var(--accent); }
+button:disabled { opacity: .45; cursor: not-allowed; }
+input, select {
+  font: inherit; padding: 4px 8px; border: 1px solid var(--line);
+  border-radius: 6px; background: var(--panel); color: var(--ink);
+}
+a { color: var(--accent); }
+.hidden { display: none !important; }
+.meta { color: var(--muted); font-size: 13px; }
+
+/* top bar */
+#topbar {
+  display: flex; align-items: center; gap: 14px; padding: 10px 18px;
+  background: var(--panel); border-bottom: 1px solid var(--line);
+  position: sticky; top: 0; z-index: 10; flex-wrap: wrap;
+}
+.brand { font-size: 17px; font-weight: 700; }
+.brand span { color: var(--accent); font-weight: 500; }
+#tabs { display: flex; gap: 4px; }
+#tabs a {
+  padding: 5px 12px; border-radius: 6px; text-decoration: none;
+  color: var(--muted); font-weight: 500;
+}
+#tabs a.active { background: var(--chip-bg); color: var(--ink); }
+.spacer { flex: 1; }
+#last-updated { color: var(--muted); font-size: 12px; }
+.autorefresh { color: var(--muted); font-size: 12px; display: flex; gap: 5px; align-items: center; }
+.badge-readonly {
+  background: var(--ok); color: #fff; font-size: 11px; font-weight: 700;
+  padding: 3px 8px; border-radius: 5px; letter-spacing: .5px;
+}
+
+/* Nothing here may scroll the page sideways; wide content scrolls inside its
+ * own .table-wrap instead. */
+body { overflow-x: hidden; }
+
+/* content */
+#content { padding: 18px; max-width: 1280px; margin: 0 auto; }
+.panel {
+  background: var(--panel); border: 1px solid var(--line);
+  border-radius: 10px; overflow: hidden; margin-bottom: 16px;
+}
+.panel h2 {
+  margin: 0; padding: 12px 16px; font-size: 15px;
+  border-bottom: 1px solid var(--line);
+}
+.panel .empty { padding: 24px 16px; color: var(--muted); }
+.notice {
+  padding: 8px 16px; background: #fffbeb; color: #92400e;
+  border-bottom: 1px solid var(--line); font-size: 13px;
+}
+.error-box {
+  padding: 12px 16px; background: #fef2f2; color: var(--danger);
+  border: 1px solid #fecaca; border-radius: 8px; margin-bottom: 16px;
+}
+.error-box div { font-weight: 400; margin-top: 4px; }
+
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 8px 12px; border-top: 1px solid var(--line); }
+thead th {
+  border-top: 0; font-size: 12px; text-transform: uppercase;
+  letter-spacing: .4px; color: var(--muted); background: #fafbfc;
+}
+tbody tr.clickable { cursor: pointer; }
+tbody tr.clickable:hover { background: #f2f6ff; }
+
+/* Data grids get fixed column widths from their <colgroup>. Under the default
+ * auto layout a long command sets the column width and pushes the table past
+ * the panel, which clips it with no way to scroll to the rest. Fixed layout is
+ * also what makes text-overflow work on a cell at all. */
+.table-wrap { overflow-x: auto; }
+table.grid { table-layout: fixed; min-width: 720px; }
+table.grid th, table.grid td {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+td.num { text-align: right; font-variant-numeric: tabular-nums; }
+td.cmd { font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+td.empty-cell { color: var(--muted); padding: 20px 12px; text-overflow: clip; }
+
+th.sortable { cursor: pointer; user-select: none; }
+th.sortable:hover { color: var(--ink); }
+th.sortable.sorted { color: var(--accent); }
+.sort-ind { margin-left: 5px; font-size: 9px; vertical-align: 1px; }
+
+/* chips and dots */
+.chip {
+  display: inline-block; padding: 2px 9px; border-radius: 20px;
+  font-size: 12px; font-weight: 600; background: var(--chip-bg);
+}
+.chip.running { background: #dbeafe; color: #1d4ed8; }
+.chip.queued { background: #e5e7eb; color: #374151; }
+.chip.holding_client { background: #e5e7eb; color: #374151; }
+.chip.allocating { background: #fef3c7; color: #b45309; }
+.chip.finished-ok { background: #dcfce7; color: #15803d; }
+.chip.finished-err { background: #fee2e2; color: #b91c1c; }
+.chip.skipped { background: #ede9fe; color: #6d28d9; }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 7px; }
+.dot.alive { background: var(--ok); }
+.dot.stale { background: var(--warn); }
+.dot.missing { background: #9ca3af; }
+
+/* panel header */
+.qhead {
+  display: flex; align-items: center; gap: 18px; flex-wrap: wrap;
+  padding: 12px 16px; border-bottom: 1px solid var(--line);
+}
+.qhead .title { font-size: 16px; font-weight: 700; }
+
+/* stats cards */
+.cards { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+.card {
+  background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+  padding: 10px 16px; min-width: 110px;
+}
+.card .v { font-size: 20px; font-weight: 700; }
+.card .k { font-size: 12px; color: var(--muted); }
+
+/* filter bar */
+.filters {
+  display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+  padding: 10px 16px; border-bottom: 1px solid var(--line);
+}
+.filters input[type=text] { width: 220px; }
+.filters label { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 5px; }
+
+/* gpu cards */
+.gpu-card { padding: 12px 16px; border-top: 1px solid var(--line); }
+.gpu-card:first-of-type { border-top: 0; }
+.gpu-title { font-weight: 600; margin-bottom: 6px; display: flex; align-items: center; gap: 10px; }
+.gpu-title .grow { flex: 1; }
+.bar { height: 8px; background: var(--chip-bg); border-radius: 4px; overflow: hidden; margin: 3px 0 8px; }
+.bar > i { display: block; height: 100%; background: var(--accent); }
+.bar > i.hot { background: var(--danger); }
+.bar-label { font-size: 12px; color: var(--muted); }
+.gpu-jobs { margin: 8px 0 0; padding: 0; list-style: none; font-size: 13px; }
+.gpu-jobs li {
+  display: flex; align-items: center; gap: 6px; padding: 4px 6px;
+  border-radius: 6px; cursor: pointer; overflow: hidden;
+}
+.gpu-jobs li:hover { background: #f2f6ff; }
+.gpu-jobid { font-weight: 600; white-space: nowrap; }
+.gpu-label { color: var(--muted); white-space: nowrap; }
+.gpu-cmd {
+  font-family: ui-monospace, Consolas, monospace; font-size: 12.5px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1;
+}
+
+/* drawer */
+#drawer {
+  position: fixed; top: 0; right: 0; width: min(600px, 92vw); height: 100%;
+  background: var(--panel); border-left: 1px solid var(--line);
+  box-shadow: -6px 0 24px rgba(0,0,0,.08); z-index: 20;
+  display: flex; flex-direction: column;
+}
+.drawer-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 12px 16px; border-bottom: 1px solid var(--line);
+}
+#drawer-close { font-size: 16px; padding: 2px 10px; }
+#drawer-body { overflow-y: auto; padding: 14px 16px; flex: 1; }
+.kv { width: 100%; font-size: 13px; }
+.kv td { padding: 3px 8px 3px 0; border: 0; vertical-align: top; }
+.kv td:first-child { color: var(--muted); white-space: nowrap; width: 120px; }
+.kv td.mono { font-family: ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+.outbar { display: flex; gap: 8px; align-items: center; margin: 14px 0 8px; flex-wrap: wrap; }
+.outbar .grow { flex: 1; }
+pre.output {
+  background: #0f172a; color: #d7e2f0; border-radius: 8px; padding: 12px;
+  font: 12.5px/1.5 ui-monospace, Consolas, monospace;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+  max-height: 55vh; overflow: auto; margin: 0;
+}
+.out-note { font-size: 12px; color: var(--muted); margin-top: 6px; }
+
+/* toasts */
+#toasts { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); z-index: 50; }
+.toast {
+  background: #111827; color: #f9fafb; padding: 9px 16px; border-radius: 8px;
+  margin-top: 8px; font-size: 13px; box-shadow: 0 6px 18px rgba(0,0,0,.25);
+}
+.toast.err { background: var(--danger); }
+
+/* On a narrow window the top bar sheds its least important items rather than
+ * wrapping to a second row. */
+@media (max-width: 860px) {
+  #topbar { gap: 10px; padding: 10px 12px; }
+  #queue-user, #last-updated { display: none; }
+  #content { padding: 12px; }
+}
+@media (max-width: 560px) {
+  .badge-readonly, .autorefresh { display: none; }
+}
