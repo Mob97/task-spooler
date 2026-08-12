@@ -7,6 +7,7 @@
 * [Changelog](https://github.com/justanhduc/task-spooler#changelog)
 * [Tutorial](https://github.com/justanhduc/task-spooler#tutorial)
 * [Tricks](https://github.com/justanhduc/task-spooler#tricks)
+* [Web viewer](https://github.com/justanhduc/task-spooler#web-viewer)
 * [Manual](https://github.com/justanhduc/task-spooler#manual)
 * [People](https://github.com/justanhduc/task-spooler#people)
 * [Related projects](https://github.com/justanhduc/task-spooler#related-projects)
@@ -30,6 +31,8 @@ permanent JSONL history of every finished job
 (see [INSTALL.md](INSTALL.md#job-state--history-persistence)).
 * Very minimalistic: easy setup and almost no configuration.
 * Terminal agnostic: queue in one terminal and view in another.
+* A small read-only web page for browsing the queue, reading job logs, and
+seeing what occupies each GPU (see [viewer/](viewer/README.md)).
 * Jobs can be set to run in foreground or background.
 * Simple CLI, but there is a [GUI addon]().
 
@@ -76,6 +79,26 @@ but it requires committing every small changes.
 Like above, one can use `rsync` to copy the code base to a temporary location on the remote server, 
 and use `ssh` to launch the job using `ts`.
 This can be done either with a script or using a small plug-in [here](https://github.com/justanhduc/messenger).
+
+## Web viewer
+
+`viewer/ts-view.py` serves a small read-only page for your own queue: the job
+list, the log of any job you click, and a GPU view showing what is running on
+each device and what is queued behind it. It is Python-3-stdlib only, so there
+is nothing to install.
+
+```
+python3 viewer/ts-view.py
+ssh -L 8577:127.0.0.1:8577 user@machine    # then open http://localhost:8577
+```
+
+It reads the state and history files the server already writes, so the queue
+stays viewable after a server crash or a reboot. It runs `ts` only to
+cross-check GPU assignments with `ts -g`, and only once the socket has answered
+a probe, so it can never start a server behind your back. It changes nothing:
+no kill, no remove, no submit. It also authenticates nobody -- bind it to
+loopback and reach it over an SSH tunnel. See
+[viewer/README.md](viewer/README.md).
 
 ## Manual
 

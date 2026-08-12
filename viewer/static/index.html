@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ts-view</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="topbar">
+  <div class="brand">ts<span>-view</span></div>
+  <nav id="tabs">
+    <a href="#/jobs" data-tab="jobs">Jobs</a>
+    <a href="#/gpus" data-tab="gpus">GPUs</a>
+    <a href="#/history" data-tab="history">History</a>
+  </nav>
+  <div class="spacer"></div>
+  <span id="queue-user" class="meta"></span>
+  <span id="readonly-badge" class="badge-readonly">READ-ONLY</span>
+  <span id="last-updated" title="last refresh"></span>
+  <label class="autorefresh">auto
+    <select id="autorefresh">
+      <option value="0">off</option>
+      <option value="5">5s</option>
+      <option value="15">15s</option>
+      <option value="60">60s</option>
+    </select>
+  </label>
+  <button id="refresh-btn" title="Refresh">&#x21bb; Refresh</button>
+</header>
+
+<main id="content"></main>
+
+<aside id="drawer" class="hidden">
+  <div class="drawer-head">
+    <strong id="drawer-title"></strong>
+    <button id="drawer-close" title="Close">&times;</button>
+  </div>
+  <div id="drawer-body"></div>
+</aside>
+
+<div id="toasts"></div>
+<script src="app.js"></script>
+</body>
+</html>
